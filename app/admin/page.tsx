@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { CLINIC_INFO } from "@/data/clinicData";
 import {
@@ -11,17 +11,57 @@ import {
   type BookingStatus,
   type ClinicSettings,
   type DoctorProfile,
+  type GalleryPhoto,
 } from "@/data/clinicStore";
 
 const ALL_DAYS = ["السبت", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
 const DEFAULT_SLOTS_TEXT = "11:00 صباحاً, 01:00 عصراً, 03:00 عصراً";
+const ADMIN_AUTH_KEY = "cleopatra_admin_unlocked_v1";
+const EXPECTED_PASS =
+  process.env.NEXT_PUBLIC_ADMIN_PASSWORD || "cleopatra2026";
+
+function compressImageToDataUrl(file: File, maxWidth = 1100): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result || ""));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result || "");
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function AdminPage() {
+  const [unlocked, setUnlocked] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [doctors, setDoctors] = useState<DoctorProfile[]>(INITIAL_DOCTORS);
   const [settings, setSettings] = useState<ClinicSettings>(INITIAL_SETTINGS);
-  const [loading, setLoading] = useState(true);
+  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
+  const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const [photoTitle, setPhotoTitle] = useState("");
+  const [photoCaption, setPhotoCaption] = useState("");
+  const [photoDataUrl, setPhotoDataUrl] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newDoctorLead, setNewDoctorLead] = useState("");
@@ -30,13 +70,24 @@ export default function AdminPage() {
   const [newDays, setNewDays] = useState<string[]>(["السبت", "الإثنين", "الأربعاء"]);
   const [newSlotsText, setNewSlotsText] = useState(DEFAULT_SLOTS_TEXT);
 
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(ADMIN_AUTH_KEY) === "1") {
+        setUnlocked(true);
+      }
+    } catch {
+      // ignore storage issues
+    }
+  }, []);
+
   async function loadAll() {
     setLoading(true);
     try {
-      const [bRes, dRes, sRes] = await Promise.all([
+      const [bRes, dRes, sRes, gRes] = await Promise.all([
         fetch("/api/bookings", { cache: "no-store" }),
         fetch("/api/doctors", { cache: "no-store" }),
         fetch("/api/settings", { cache: "no-store" }),
+        fetch("/api/gallery", { cache: "no-store" }),
       ]);
 
       if (bRes.ok) {
@@ -55,6 +106,10 @@ export default function AdminPage() {
           setSettings((prev) => ({ ...prev, ...sData.settings }));
         }
       }
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        if (Array.isArray(gData.photos)) setPhotos(gData.photos);
+      }
     } catch {
       setStatusMessage("تعذر تحميل بعض البيانات من قاعدة البيانات.");
     } finally {
@@ -63,8 +118,91 @@ export default function AdminPage() {
   }
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (unlocked) {
+      loadAll();
+    }
+  }, [unlocked]);
+
+  function handleUnlockSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (passwordInput.trim() === EXPECTED_PASS) {
+      setUnlocked(true);
+      setAuthError(null);
+      try {
+        window.sessionStorage.setItem(ADMIN_AUTH_KEY, "1");
+      } catch {
+        // ignore storage issues
+      }
+    } else {
+      setAuthError("كلمة المرور غير صحيحة.");
+    }
+  }
+
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPhotoDataUrl(compressed);
+      if (!photoTitle.trim()) {
+        setPhotoTitle(file.name.replace(/\.[^/.]+$/, ""));
+      }
+    } catch {
+      setStatusMessage("تعذر قراءة الصورة المختارة.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleAddGalleryPhoto(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!photoDataUrl) {
+      setStatusMessage("اختر صورة من جهازك أولاً.");
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const res = await fetch("/api/gallery", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          src: photoDataUrl,
+          title: photoTitle.trim() || "من داخل العيادة",
+          caption: photoCaption.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMessage(data.error || "تعذر إضافة الصورة.");
+      } else {
+        setPhotos((prev) => [data.photo, ...prev]);
+        setPhotoTitle("");
+        setPhotoCaption("");
+        setPhotoDataUrl("");
+        setStatusMessage("تمت إضافة الصورة إلى الجاليري بنجاح.");
+      }
+    } catch {
+      setStatusMessage("حدث خطأ أثناء حفظ الصورة.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleDeletePhoto(id: string) {
+    try {
+      const res = await fetch(`/api/gallery?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setPhotos((prev) => prev.filter((p) => p.id !== id));
+        setStatusMessage("تم حذف الصورة من الجاليري.");
+      }
+    } catch {
+      setStatusMessage("تعذر حذف الصورة.");
+    }
+  }
 
   async function handleBookingStatus(id: string, status: BookingStatus) {
     try {
@@ -180,32 +318,78 @@ export default function AdminPage() {
     }
   }
 
+  if (!unlocked) {
+    return (
+      <div
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-[#faf6ee] px-4 text-stone-900 dark:bg-[#0b0f17] dark:text-slate-100"
+      >
+        <form
+          onSubmit={handleUnlockSubmit}
+          className="w-full max-w-sm space-y-4 rounded-3xl border border-amber-800/20 bg-[#fffdf9] p-6 shadow-sm dark:border-amber-400/20 dark:bg-[#111827]"
+        >
+          <div className="text-center">
+            <h1 className="text-lg font-extrabold text-amber-950 dark:text-amber-300">
+              دخول الإدارة
+            </h1>
+            <p className="mt-1 text-xs text-stone-500 dark:text-slate-400">
+              أدخل كلمة المرور للوصول إلى لوحة التحكم
+            </p>
+          </div>
+          <input
+            type="password"
+            value={passwordInput}
+            onChange={(e) => setPasswordInput(e.target.value)}
+            placeholder="كلمة المرور"
+            className="w-full rounded-xl border border-amber-900/20 bg-[#faf6ee] px-4 py-2.5 text-sm outline-none focus:border-amber-600 dark:border-slate-700 dark:bg-slate-800"
+          />
+          {authError && (
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              {authError}
+            </p>
+          )}
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-gradient-to-l from-amber-600 to-amber-500 py-2.5 text-sm font-bold text-white hover:from-amber-700 hover:to-amber-600"
+          >
+            دخول
+          </button>
+          <div className="text-center">
+            <Link href="/" className="text-xs text-stone-500 hover:underline">
+              العودة للصفحة الرئيسية
+            </Link>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+      className="min-h-screen bg-[#faf6ee] text-stone-900 dark:bg-[#0b0f17] dark:text-slate-100"
     >
-      <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <header className="border-b border-amber-900/15 bg-[#fffdf9] dark:border-amber-400/15 dark:bg-[#0f1623]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4">
           <div>
-            <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+            <h1 className="text-lg font-extrabold text-amber-950 dark:text-amber-300">
               لوحة إدارة {CLINIC_INFO.nameAr}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              إدارة الحجوزات، العيادات والخدمات، وإعدادات التواصل
+            <p className="text-xs text-stone-500 dark:text-slate-400">
+              إدارة الحجوزات، صور الجاليري، الأقسام، والإعدادات
             </p>
           </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={loadAll}
-              className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="rounded-xl border border-amber-800/25 px-3.5 py-2 text-xs font-bold hover:bg-amber-50 dark:border-slate-700 dark:hover:bg-slate-800"
             >
-              تحديث البيانات
+              تحديث
             </button>
             <Link
               href="/"
-              className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+              className="rounded-xl bg-gradient-to-l from-amber-600 to-amber-500 px-4 py-2 text-xs font-bold text-white"
             >
               العودة للموقع
             </Link>
@@ -215,20 +399,112 @@ export default function AdminPage() {
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-8">
         {statusMessage && (
-          <div className="rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-semibold text-teal-800 dark:border-teal-900 dark:bg-teal-950/50 dark:text-teal-200">
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950 dark:border-amber-400/30 dark:bg-amber-950/50 dark:text-amber-200">
             {statusMessage}
           </div>
         )}
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-bold">الحجوزات المسجلة ({bookings.length})</h2>
-          </div>
+        <section className="rounded-2xl border border-amber-800/15 bg-[#fffdf9] p-6 shadow-sm dark:border-amber-400/15 dark:bg-[#111827]">
+          <h2 className="mb-4 text-lg font-extrabold">صور الجاليري (من داخل العيادة)</h2>
 
+          <form
+            onSubmit={handleAddGalleryPhoto}
+            className="mb-6 grid gap-4 rounded-2xl border border-amber-900/15 bg-[#faf6ee] p-4 dark:border-slate-800 dark:bg-slate-950 md:grid-cols-2"
+          >
+            <div>
+              <label className="mb-1 block text-xs font-bold">اختر صورة من جهازك</label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="w-full rounded-xl border border-amber-900/20 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">عنوان الصورة</label>
+              <input
+                type="text"
+                value={photoTitle}
+                onChange={(e) => setPhotoTitle(e.target.value)}
+                placeholder="مثال: الاستقبال أو غرفة الكشف أو أشعة 4D"
+                className="w-full rounded-xl border border-amber-900/20 bg-white px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-bold">وصف مختصر (اختياري)</label>
+              <input
+                type="text"
+                value={photoCaption}
+                onChange={(e) => setPhotoCaption(e.target.value)}
+                placeholder="وصف قصير يظهر أسفل الصورة"
+                className="w-full rounded-xl border border-amber-900/20 bg-white px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            {photoDataUrl && (
+              <div className="md:col-span-2">
+                <img
+                  src={photoDataUrl}
+                  alt="معاينة الصورة"
+                  className="h-44 rounded-xl object-cover ring-1 ring-amber-500/30"
+                />
+              </div>
+            )}
+            <div className="md:col-span-2">
+              <button
+                type="submit"
+                disabled={uploadingPhoto || !photoDataUrl}
+                className="rounded-xl bg-gradient-to-l from-amber-600 to-amber-500 px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {uploadingPhoto ? "جاري الحفظ..." : "إضافة الصورة للجاليري"}
+              </button>
+            </div>
+          </form>
+
+          {photos.length === 0 ? (
+            <p className="text-sm text-stone-500 dark:text-slate-400">
+              لم يتم إضافة صور للجاليري بعد. ارفع أول صورة من النموذج بالأعلى لتظهر في الموقع.
+            </p>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {photos.map((photo) => (
+                <div
+                  key={photo.id}
+                  className="overflow-hidden rounded-2xl border border-amber-900/15 bg-[#faf6ee] dark:border-slate-800 dark:bg-slate-950"
+                >
+                  <img
+                    src={photo.src}
+                    alt={photo.title}
+                    className="h-44 w-full object-cover"
+                  />
+                  <div className="flex items-center justify-between gap-2 p-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold">{photo.title}</div>
+                      {photo.caption && (
+                        <div className="truncate text-[11px] text-stone-500">
+                          {photo.caption}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePhoto(photo.id)}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-rose-700"
+                    >
+                      حذف
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-amber-800/15 bg-[#fffdf9] p-6 shadow-sm dark:border-amber-400/15 dark:bg-[#111827]">
+          <h2 className="mb-4 text-lg font-extrabold">الحجوزات المسجلة ({bookings.length})</h2>
           {loading ? (
-            <p className="text-sm text-slate-500">جاري تحميل الحجوزات...</p>
+            <p className="text-sm text-stone-500">جاري التحميل...</p>
           ) : bookings.length === 0 ? (
-            <p className="text-sm text-slate-500">لا توجد حجوزات مسجلة حالياً.</p>
+            <p className="text-sm text-stone-500">لا توجد حجوزات مسجلة حالياً.</p>
           ) : (
             <div className="space-y-3">
               {bookings.map((b) => {
@@ -241,21 +517,19 @@ export default function AdminPage() {
                 return (
                   <div
                     key={b.id}
-                    className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800 md:flex-row md:items-center"
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-amber-900/15 p-4 dark:border-slate-800 md:flex-row md:items-center"
                   >
                     <div className="space-y-1 text-xs sm:text-sm">
-                      <div className="font-bold text-slate-900 dark:text-white">
+                      <div className="font-bold">
                         {b.patientName}{" "}
-                        <span className="font-normal text-slate-500">({b.phone})</span>
+                        <span className="font-normal text-stone-500">({b.phone})</span>
                       </div>
-                      <div className="text-slate-600 dark:text-slate-300">
-                        القسم: <span className="font-semibold">{b.departmentName}</span>
-                        {b.doctorName ? ` — ${b.doctorName}` : ""} | اليوم: {b.day} | الموعد:{" "}
-                        {slot}
+                      <div className="text-stone-600 dark:text-slate-300">
+                        القسم: <span className="font-semibold">{b.departmentName}</span> | اليوم:{" "}
+                        {b.day} | الموعد: {slot}
                       </div>
-                      <div className="text-xs text-slate-500">
-                        رقم الحجز: {b.id} • الحالة:{" "}
-                        <span className="font-semibold">{b.status}</span>
+                      <div className="text-xs text-stone-500">
+                        رقم الحجز: {b.id} • الحالة: <span className="font-semibold">{b.status}</span>
                         {b.notes ? ` • ملاحظات: ${b.notes}` : ""}
                       </div>
                     </div>
@@ -264,14 +538,14 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => handleBookingStatus(b.id, "confirmed")}
-                        className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white"
                       >
                         تأكيد
                       </button>
                       <button
                         type="button"
                         onClick={() => handleBookingStatus(b.id, "cancelled")}
-                        className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                        className="rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white"
                       >
                         إلغاء
                       </button>
@@ -279,14 +553,14 @@ export default function AdminPage() {
                         href={waUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="rounded-lg border border-emerald-600 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400"
+                        className="rounded-lg border border-emerald-600 px-3 py-1.5 font-bold text-emerald-700 dark:text-emerald-400"
                       >
                         واتساب
                       </a>
                       <button
                         type="button"
                         onClick={() => handleDeleteBooking(b.id)}
-                        className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 font-bold text-white"
                       >
                         حذف
                       </button>
@@ -298,30 +572,30 @@ export default function AdminPage() {
           )}
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-4 text-lg font-bold">إدارة العيادات والأقسام التشخيصية</h2>
+        <section className="rounded-2xl border border-amber-800/15 bg-[#fffdf9] p-6 shadow-sm dark:border-amber-400/15 dark:bg-[#111827]">
+          <h2 className="mb-4 text-lg font-extrabold">إدارة العيادات والأقسام</h2>
 
-          <div className="mb-6 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950 md:grid-cols-2">
+          <div className="mb-6 grid gap-3 rounded-xl border border-amber-900/15 bg-[#faf6ee] p-4 dark:border-slate-800 dark:bg-slate-950 md:grid-cols-2">
             <input
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="اسم القسم الجديد (مثال: عيادة العظام)"
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              placeholder="اسم القسم الجديد"
+              className="rounded-xl border border-amber-900/20 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
             />
             <input
               type="text"
               value={newDoctorLead}
               onChange={(e) => setNewDoctorLead(e.target.value)}
-              placeholder="اسم الطبيب أو الفريق المسؤول"
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              placeholder="الطبيب أو الفريق المسؤول"
+              className="rounded-xl border border-amber-900/20 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
             />
             <select
               value={newCategory}
               onChange={(e) =>
                 setNewCategory(e.target.value as "clinic" | "diagnostic")
               }
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              className="rounded-xl border border-amber-900/20 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
             >
               <option value="clinic">عيادة تخصصية</option>
               <option value="diagnostic">معمل / أشعة تشخيصية</option>
@@ -331,16 +605,15 @@ export default function AdminPage() {
               value={newSlotsText}
               onChange={(e) => setNewSlotsText(e.target.value)}
               placeholder="الفترات مفصولة بفاصلة"
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              className="rounded-xl border border-amber-900/20 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
             />
             <input
               type="text"
               value={newDescription}
               onChange={(e) => setNewDescription(e.target.value)}
               placeholder="وصف مختصر للقسم"
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 md:col-span-2"
+              className="rounded-xl border border-amber-900/20 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 md:col-span-2"
             />
-
             <div className="flex flex-wrap gap-2 md:col-span-2">
               {ALL_DAYS.map((day) => {
                 const checked = newDays.includes(day);
@@ -355,10 +628,10 @@ export default function AdminPage() {
                           : [...prev, day]
                       )
                     }
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
                       checked
-                        ? "bg-teal-600 text-white"
-                        : "border border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                        ? "bg-amber-600 text-white"
+                        : "border border-amber-900/20 bg-white text-stone-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                     }`}
                   >
                     {day}
@@ -366,14 +639,13 @@ export default function AdminPage() {
                 );
               })}
             </div>
-
             <div className="md:col-span-2">
               <button
                 type="button"
                 onClick={handleAddDepartment}
-                className="rounded-xl bg-teal-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-teal-700"
+                className="rounded-xl bg-gradient-to-l from-amber-600 to-amber-500 px-5 py-2.5 text-xs font-bold text-white"
               >
-                إضافة القسم وحفظه
+                إضافة القسم
               </button>
             </div>
           </div>
@@ -384,16 +656,16 @@ export default function AdminPage() {
               return (
                 <div
                   key={dept.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800 sm:flex-row sm:items-center"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-900/15 p-4 dark:border-slate-800 sm:flex-row sm:items-center"
                 >
                   <div>
-                    <div className="font-bold text-slate-900 dark:text-white">
+                    <div className="font-bold">
                       {dept.name}{" "}
-                      <span className="text-xs font-normal text-slate-500">
+                      <span className="text-xs font-normal text-stone-500">
                         ({dept.doctorOrLead})
                       </span>
                     </div>
-                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="mt-1 text-xs text-stone-500">
                       الأيام: {dept.availableDays.join("، ")} | الفترات:{" "}
                       {dept.timeSlots.join(" - ")}
                     </div>
@@ -401,10 +673,10 @@ export default function AdminPage() {
                   <button
                     type="button"
                     onClick={() => handleToggleDepartmentActive(dept.id)}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold ${
+                    className={`rounded-xl px-4 py-2 text-xs font-bold ${
                       isActive
-                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                        : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : "bg-stone-200 text-stone-700 dark:bg-slate-800 dark:text-slate-300"
                     }`}
                   >
                     {isActive ? "مفعل" : "متوقف"}
@@ -415,22 +687,22 @@ export default function AdminPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-4 text-lg font-bold">إعدادات العيادة والتواصل</h2>
+        <section className="rounded-2xl border border-amber-800/15 bg-[#fffdf9] p-6 shadow-sm dark:border-amber-400/15 dark:bg-[#111827]">
+          <h2 className="mb-4 text-lg font-extrabold">إعدادات العيادة والتواصل</h2>
           <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold">رقم الهاتف الظاهر</label>
+              <label className="mb-1 block text-xs font-bold">رقم الهاتف الظاهر</label>
               <input
                 type="text"
                 value={settings.phoneDisplay}
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, phoneDisplay: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-amber-900/20 bg-[#faf6ee] px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold">
+              <label className="mb-1 block text-xs font-bold">
                 رقم واتساب (بالكود الدولي بدون +)
               </label>
               <input
@@ -439,36 +711,36 @@ export default function AdminPage() {
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, whatsappNumber: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-amber-900/20 bg-[#faf6ee] px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-semibold">الشعار النصي</label>
+              <label className="mb-1 block text-xs font-bold">الشعار النصي</label>
               <input
                 type="text"
                 value={settings.tagline}
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, tagline: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-amber-900/20 bg-[#faf6ee] px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-semibold">رابط خرائط جوجل</label>
+              <label className="mb-1 block text-xs font-bold">رابط خرائط جوجل</label>
               <input
                 type="text"
                 value={settings.googleMapsUrl}
                 onChange={(e) =>
                   setSettings((prev) => ({ ...prev, googleMapsUrl: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-amber-900/20 bg-[#faf6ee] px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div className="md:col-span-2">
               <button
                 type="button"
                 onClick={handleSaveSettings}
-                className="rounded-xl bg-teal-600 px-6 py-2.5 text-xs font-semibold text-white hover:bg-teal-700"
+                className="rounded-xl bg-gradient-to-l from-amber-600 to-amber-500 px-6 py-2.5 text-xs font-bold text-white"
               >
                 حفظ الإعدادات
               </button>

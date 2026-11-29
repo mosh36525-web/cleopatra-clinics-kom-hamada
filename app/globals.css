@@ -1,5 +1,2 @@
 ﻿@import "tailwindcss";
-
-@theme inline {
-  --font-sans: var(--font-cairo), sans-serif;
-}
+@custom-variant dark (&:where(.dark, .dark *));
