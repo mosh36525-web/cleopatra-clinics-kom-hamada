@@ -32,6 +32,14 @@ export interface ClinicSettings {
   updatedAt?: string;
 }
 
+export interface GalleryPhoto {
+  id: string;
+  src: string;
+  title: string;
+  caption?: string;
+  createdAt: string;
+}
+
 export type ClinicSettingsRecord = ClinicSettings;
 
 export const INITIAL_DOCTORS: DoctorProfile[] = DEPARTMENTS.map((dept) => ({
