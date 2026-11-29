@@ -34,6 +34,12 @@ const FAQ_ITEMS = [
   },
 ];
 
+const STATUS_LABELS: Record<string, string> = {
+  pending: "قيد الانتظار",
+  confirmed: "مؤكد",
+  cancelled: "ملغي",
+};
+
 export default function HomePage() {
   const router = useRouter();
   const [darkMode, setDarkMode] = useState(false);
@@ -41,6 +47,14 @@ export default function HomePage() {
   const [settings, setSettings] = useState<ClinicSettings>(INITIAL_SETTINGS);
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [logoClicks, setLogoClicks] = useState(0);
+
+  const [deptSearch, setDeptSearch] = useState("");
+  const [deptFilter, setDeptFilter] = useState<"all" | "clinic" | "diagnostic">("all");
+
+  const [lookupQuery, setLookupQuery] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupResults, setLookupResults] = useState<BookingRecord[] | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>(
     INITIAL_DOCTORS[0]?.id ?? "ob-gyn"
@@ -135,13 +149,33 @@ export default function HomePage() {
     [doctors]
   );
 
+  const filteredDepartments = useMemo(() => {
+    const q = deptSearch.trim().toLowerCase();
+    return activeDepartments.filter((dept) => {
+      const matchesCategory = deptFilter === "all" || dept.category === deptFilter;
+      if (!matchesCategory) return false;
+      if (!q) return true;
+      return (
+        dept.name.toLowerCase().includes(q) ||
+        dept.doctorOrLead.toLowerCase().includes(q) ||
+        dept.shortDescription.toLowerCase().includes(q) ||
+        dept.highlights.some((h) => h.toLowerCase().includes(q))
+      );
+    });
+  }, [activeDepartments, deptFilter, deptSearch]);
+
   const clinicsList = useMemo(
-    () => activeDepartments.filter((dept) => dept.category === "clinic"),
-    [activeDepartments]
+    () => filteredDepartments.filter((dept) => dept.category === "clinic"),
+    [filteredDepartments]
   );
 
   const diagnosticsList = useMemo(
-    () => activeDepartments.filter((dept) => dept.category === "diagnostic"),
+    () => filteredDepartments.filter((dept) => dept.category === "diagnostic"),
+    [filteredDepartments]
+  );
+
+  const totalClinicsCount = useMemo(
+    () => activeDepartments.filter((dept) => dept.category === "clinic").length,
     [activeDepartments]
   );
 
@@ -181,6 +215,41 @@ export default function HomePage() {
     setSelectedTimeSlot(dept.timeSlots[0] ?? "12:00 ظهراً");
     setFeedback(null);
     document.getElementById("booking-section")?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  async function handleLookupBooking(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const q = lookupQuery.trim();
+    if (!q) {
+      setLookupError("أدخل رقم الحجز (مثل BK-...) أو رقم الموبايل للاستعلام.");
+      return;
+    }
+
+    setLookupLoading(true);
+    setLookupError(null);
+    try {
+      const res = await fetch("/api/bookings", { cache: "no-store" });
+      if (!res.ok) {
+        setLookupError("تعذر الاستعلام حالياً، حاول مرة أخرى.");
+        return;
+      }
+      const data = await res.json();
+      const all: BookingRecord[] = Array.isArray(data.bookings) ? data.bookings : [];
+      const cleanQ = q.toLowerCase();
+      const matched = all.filter(
+        (b) =>
+          b.id.toLowerCase() === cleanQ ||
+          b.phone.replace(/\s+/g, "").includes(q.replace(/\s+/g, ""))
+      );
+      setLookupResults(matched);
+      if (matched.length === 0) {
+        setLookupError("لم يتم العثور على حجز مطابق لرقم الحجز أو الموبايل المدخل.");
+      }
+    } catch {
+      setLookupError("حدث خطأ أثناء الاتصال بالخادم.");
+    } finally {
+      setLookupLoading(false);
+    }
   }
 
   async function handleBookingSubmit(e: FormEvent<HTMLFormElement>) {
@@ -358,7 +427,7 @@ export default function HomePage() {
               <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5">
                 <div className="text-[11px] text-slate-400">العيادات الطبية</div>
                 <div className="mt-1 text-base font-extrabold text-emerald-400">
-                  {clinicsList.length} تخصصات
+                  {totalClinicsCount} تخصصات
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5">
@@ -378,100 +447,160 @@ export default function HomePage() {
           </div>
         </section>
 
-        <section id="clinics" className="space-y-4">
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
-              العيادات التخصصية
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              اختر التخصص المناسب أو انتقل مباشرة إلى نموذج الحجز
-            </p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {clinicsList.map((dept) => (
-              <div
-                key={dept.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:border-emerald-500/60 dark:border-slate-800 dark:bg-[#111827]"
+        <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setDeptFilter("all")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold ${
+                  deptFilter === "all"
+                    ? "bg-[#0b1120] text-white dark:bg-emerald-600"
+                    : "border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {dept.name}
-                    </h3>
-                  </div>
-                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {dept.shortDescription}
-                  </p>
-                  <ul className="space-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {dept.highlights.map((item) => (
-                      <li key={item}>• {item}</li>
-                    ))}
-                  </ul>
-                </div>
+                كل الأقسام ({activeDepartments.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeptFilter("clinic")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold ${
+                  deptFilter === "clinic"
+                    ? "bg-[#0b1120] text-white dark:bg-emerald-600"
+                    : "border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                العيادات التخصصية
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeptFilter("diagnostic")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold ${
+                  deptFilter === "diagnostic"
+                    ? "bg-[#047857] text-white"
+                    : "border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                المعمل وأشعة 4D
+              </button>
+            </div>
 
-                <div className="mt-4 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectDepartmentForBooking(dept)}
-                    className="w-full rounded-xl bg-[#0b1120] px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700"
-                  >
-                    حجز في {dept.name}
-                  </button>
-                </div>
-              </div>
-            ))}
+            <div className="sm:w-72">
+              <input
+                type="text"
+                value={deptSearch}
+                onChange={(e) => setDeptSearch(e.target.value)}
+                placeholder="ابحث عن تخصص أو تحليل أو طبيب..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
           </div>
         </section>
 
-        <section id="diagnostics" className="space-y-4">
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
-              معمل التحاليل وأشعة 4D
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              خدمات تشخيصية متكاملة لدعم مراجعي العيادات والمحولين من الخارج
-            </p>
-          </div>
+        {clinicsList.length > 0 && (
+          <section id="clinics" className="space-y-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                العيادات التخصصية
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                اختر التخصص المناسب أو انتقل مباشرة إلى نموذج الحجز
+              </p>
+            </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {diagnosticsList.map((dept) => (
-              <div
-                key={dept.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                      {dept.name}
-                    </h3>
-                    <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      خدمة تشخيصية
-                    </span>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {clinicsList.map((dept) => (
+                <div
+                  key={dept.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:border-emerald-500/60 dark:border-slate-800 dark:bg-[#111827]"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                        {dept.name}
+                      </h3>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {dept.shortDescription}
+                    </p>
+                    <ul className="space-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {dept.highlights.map((item) => (
+                        <li key={item}>• {item}</li>
+                      ))}
+                    </ul>
                   </div>
-                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {dept.shortDescription}
-                  </p>
-                  <ul className="space-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {dept.highlights.map((item) => (
-                      <li key={item}>• {item}</li>
-                    ))}
-                  </ul>
-                </div>
 
-                <div className="mt-4 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectDepartmentForBooking(dept)}
-                    className="w-full rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#065f46]"
-                  >
-                    حجز موعد {dept.name}
-                  </button>
+                  <div className="mt-4 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDepartmentForBooking(dept)}
+                      className="w-full rounded-xl bg-[#0b1120] px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700"
+                    >
+                      حجز في {dept.name}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+          </section>
+        )}
+
+        {diagnosticsList.length > 0 && (
+          <section id="diagnostics" className="space-y-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                معمل التحاليل وأشعة 4D
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                خدمات تشخيصية متكاملة لدعم مراجعي العيادات والمحولين من الخارج
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {diagnosticsList.map((dept) => (
+                <div
+                  key={dept.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                        {dept.name}
+                      </h3>
+                      <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        خدمة تشخيصية
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {dept.shortDescription}
+                    </p>
+                    <ul className="space-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {dept.highlights.map((item) => (
+                        <li key={item}>• {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-4 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDepartmentForBooking(dept)}
+                      className="w-full rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#065f46]"
+                    >
+                      حجز موعد {dept.name}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {clinicsList.length === 0 && diagnosticsList.length === 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-400">
+            لا توجد أقسام مطابقة للبحث الحالي.
           </div>
-        </section>
+        )}
 
         {photos.length > 0 && (
           <section id="gallery" className="space-y-4">
@@ -691,6 +820,53 @@ export default function HomePage() {
               )}
             </div>
           )}
+
+          <div className="mt-6 border-t border-slate-200/80 pt-5 dark:border-slate-800">
+            <div className="mb-2 text-xs font-extrabold text-slate-800 dark:text-slate-200">
+              متابعة حالة حجز سابق
+            </div>
+            <form onSubmit={handleLookupBooking} className="flex flex-col gap-2.5 sm:flex-row">
+              <input
+                type="text"
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                placeholder="أدخل رقم الحجز (مثال: BK-...) أو رقم الموبايل"
+                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={lookupLoading}
+                className="rounded-xl bg-[#0b1120] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-800 dark:hover:bg-slate-700"
+              >
+                {lookupLoading ? "جاري البحث..." : "استعلام عن الحجز"}
+              </button>
+            </form>
+
+            {lookupError && (
+              <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {lookupError}
+              </p>
+            )}
+
+            {lookupResults && lookupResults.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {lookupResults.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/70"
+                  >
+                    <div>
+                      <strong>{b.id}</strong> — {b.departmentName} ({b.day} -{" "}
+                      {b.timeSlot || b.time})
+                    </div>
+                    <span className="rounded-md bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                      {STATUS_LABELS[b.status] ?? b.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="grid gap-6 md:grid-cols-12">
@@ -777,4 +953,3 @@ export default function HomePage() {
     </div>
   );
 }
-
