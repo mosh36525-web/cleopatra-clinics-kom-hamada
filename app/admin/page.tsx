@@ -2,419 +2,291 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CLINIC_INFO, DEPARTMENTS } from "@/data/clinicData";
+import { CLINIC_INFO } from "@/data/clinicData";
 import {
-  BookingRecord,
-  BookingStatus,
-  ClinicSettings,
-  DoctorProfile,
+  buildWhatsappUrl,
   INITIAL_DOCTORS,
   INITIAL_SETTINGS,
-  buildWhatsappUrl,
-  getDepartmentById,
+  type BookingRecord,
+  type BookingStatus,
+  type ClinicSettings,
+  type DoctorProfile,
 } from "@/data/clinicStore";
 
 const ALL_DAYS = ["السبت", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
-const DEFAULT_SLOTS_TEXT = "11:00 ص, 01:00 م, 03:00 م";
+const DEFAULT_SLOTS_TEXT = "11:00 صباحاً, 01:00 عصراً, 03:00 عصراً";
 
 export default function AdminPage() {
-  const [doctors, setDoctors] = useState<DoctorProfile[]>(INITIAL_DOCTORS);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [doctors, setDoctors] = useState<DoctorProfile[]>(INITIAL_DOCTORS);
   const [settings, setSettings] = useState<ClinicSettings>(INITIAL_SETTINGS);
   const [loading, setLoading] = useState(true);
-  const [settingsSavedMsg, setSettingsSavedMsg] = useState("");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // نموذج إضافة طبيب جديد
-  const [docName, setDocName] = useState("");
-  const [docDeptId, setDocDeptId] = useState(DEPARTMENTS[0].id);
-  const [docPhone, setDocPhone] = useState("");
-  const [docDays, setDocDays] = useState<string[]>(["السبت", "الإثنين", "الأربعاء"]);
-  const [docSlotsText, setDocSlotsText] = useState(DEFAULT_SLOTS_TEXT);
-  const [docFeedback, setDocFeedback] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newDoctorLead, setNewDoctorLead] = useState("");
+  const [newCategory, setNewCategory] = useState<"clinic" | "diagnostic">("clinic");
+  const [newDescription, setNewDescription] = useState("");
+  const [newDays, setNewDays] = useState<string[]>(["السبت", "الإثنين", "الأربعاء"]);
+  const [newSlotsText, setNewSlotsText] = useState(DEFAULT_SLOTS_TEXT);
 
-  // فلاتر الحجوزات
-  const [filterDeptId, setFilterDeptId] = useState("all");
-  const [filterStatus, setFilterStatus] = useState<"all" | BookingStatus>("all");
+  async function loadAll() {
+    setLoading(true);
+    try {
+      const [bRes, dRes, sRes] = await Promise.all([
+        fetch("/api/bookings", { cache: "no-store" }),
+        fetch("/api/doctors", { cache: "no-store" }),
+        fetch("/api/settings", { cache: "no-store" }),
+      ]);
+
+      if (bRes.ok) {
+        const bData = await bRes.json();
+        if (Array.isArray(bData.bookings)) setBookings(bData.bookings);
+      }
+      if (dRes.ok) {
+        const dData = await dRes.json();
+        if (Array.isArray(dData.doctors) && dData.doctors.length > 0) {
+          setDoctors(dData.doctors);
+        }
+      }
+      if (sRes.ok) {
+        const sData = await sRes.json();
+        if (sData.settings) {
+          setSettings((prev) => ({ ...prev, ...sData.settings }));
+        }
+      }
+    } catch {
+      setStatusMessage("تعذر تحميل بعض البيانات من قاعدة البيانات.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function loadAll() {
-      try {
-        const [docsRes, bookingsRes, settingsRes] = await Promise.all([
-          fetch("/api/doctors", { cache: "no-store" }),
-          fetch("/api/bookings", { cache: "no-store" }),
-          fetch("/api/settings", { cache: "no-store" }),
-        ]);
-
-        if (docsRes.ok) {
-          const docsData = await docsRes.json();
-          if (Array.isArray(docsData.doctors)) setDoctors(docsData.doctors);
-        }
-        if (bookingsRes.ok) {
-          const bookingsData = await bookingsRes.json();
-          if (Array.isArray(bookingsData.bookings)) setBookings(bookingsData.bookings);
-        }
-        if (settingsRes.ok) {
-          const settingsData = await settingsRes.json();
-          if (settingsData.settings) {
-            setSettings({ ...INITIAL_SETTINGS, ...settingsData.settings });
-          }
-        }
-      } catch {
-        // تجاهل أخطاء الشبكة المؤقتة
-      } finally {
-        setLoading(false);
-      }
-    }
     loadAll();
   }, []);
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSettingsSavedMsg("");
-    const res = await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setSettings(data.settings);
-      setSettingsSavedMsg("تم حفظ أرقام التواصل على السيرفر بنجاح.");
+  async function handleBookingStatus(id: string, status: BookingStatus) {
+    try {
+      const res = await fetch("/api/bookings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      if (res.ok) {
+        setBookings((prev) =>
+          prev.map((item) => (item.id === id ? { ...item, status } : item))
+        );
+        setStatusMessage("تم تحديث حالة الحجز بنجاح.");
+      }
+    } catch {
+      setStatusMessage("تعذر تحديث حالة الحجز.");
     }
-  };
+  }
 
-  const toggleDay = (day: string) => {
-    setDocDays((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
-    );
-  };
+  async function handleDeleteBooking(id: string) {
+    try {
+      const res = await fetch(`/api/bookings?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setBookings((prev) => prev.filter((item) => item.id !== id));
+        setStatusMessage("تم حذف الحجز.");
+      }
+    } catch {
+      setStatusMessage("تعذر حذف الحجز.");
+    }
+  }
 
-  const handleAddDoctor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!docName.trim()) return;
+  async function persistDoctors(nextList: DoctorProfile[], msg: string) {
+    setDoctors(nextList);
+    try {
+      const res = await fetch("/api/doctors", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doctors: nextList }),
+      });
+      if (res.ok) {
+        setStatusMessage(msg);
+      } else {
+        setStatusMessage("تعذر حفظ تغييرات الأقسام.");
+      }
+    } catch {
+      setStatusMessage("حدث خطأ أثناء حفظ الأقسام.");
+    }
+  }
 
-    const slots = docSlotsText
+  async function handleAddDepartment() {
+    const cleanName = newName.trim();
+    if (!cleanName) {
+      setStatusMessage("يرجى إدخال اسم العيادة أو القسم أولاً.");
+      return;
+    }
+
+    const id = `${cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0600-\u06FF]+/g, "-")
+      .replace(/^-|-$/g, "")}-${Date.now().toString(36)}`;
+
+    const slots = newSlotsText
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const res = await fetch("/api/doctors", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: docName.trim(),
-        departmentId: docDeptId,
-        phone: docPhone.trim() || settings.phoneDisplay,
-        availableDays: docDays.length > 0 ? docDays : ["السبت"],
-        timeSlots: slots.length > 0 ? slots : ["12:00 م", "02:00 م"],
-      }),
-    });
+    const createdDept: DoctorProfile = {
+      id,
+      departmentId: id,
+      name: cleanName,
+      category: newCategory,
+      doctorOrLead: newDoctorLead.trim() || `فريق ${cleanName}`,
+      shortDescription:
+        newDescription.trim() || `رعاية وخدمات طبية متخصصة في قسم ${cleanName}.`,
+      highlights: ["حجز مسبق", "متابعة منظمة"],
+      availableDays: newDays.length > 0 ? newDays : ["السبت"],
+      timeSlots: slots.length > 0 ? slots : ["12:00 ظهراً", "02:00 عصراً"],
+      active: true,
+    };
 
-    if (res.ok) {
-      const data = await res.json();
-      setDoctors(data.doctors);
-      setDocFeedback(
-        `تمت إضافة (${data.doctor.name}) في قسم (${getDepartmentById(data.doctor.departmentId).name}) وحفظه على السيرفر.`
-      );
-      setDocName("");
-      setDocPhone("");
+    const nextDoctors = [...doctors, createdDept];
+    setNewName("");
+    setNewDoctorLead("");
+    setNewDescription("");
+    await persistDoctors(nextDoctors, "تمت إضافة القسم الجديد وحفظه في قاعدة البيانات.");
+  }
+
+  async function handleToggleDepartmentActive(deptId: string) {
+    const nextDoctors = doctors.map((d) =>
+      d.id === deptId ? { ...d, active: d.active === false ? true : false } : d
+    );
+    await persistDoctors(nextDoctors, "تم تحديث حالة تفعيل القسم.");
+  }
+
+  async function handleSaveSettings() {
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.settings) setSettings(data.settings);
+        setStatusMessage("تم حفظ إعدادات العيادة بنجاح.");
+      } else {
+        setStatusMessage("تعذر حفظ إعدادات العيادة.");
+      }
+    } catch {
+      setStatusMessage("حدث خطأ أثناء حفظ الإعدادات.");
     }
-  };
-
-  const handleToggleDoctorActive = async (doc: DoctorProfile) => {
-    const res = await fetch("/api/doctors", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: doc.id, active: !doc.active }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setDoctors(data.doctors);
-    }
-  };
-
-  const handleDeleteDoctor = async (id: string) => {
-    const res = await fetch(`/api/doctors?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setDoctors(data.doctors);
-    }
-  };
-
-  const handleBookingStatusChange = async (id: string, nextStatus: BookingStatus) => {
-    const res = await fetch("/api/bookings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status: nextStatus }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setBookings(data.bookings);
-    }
-  };
-
-  const handleDeleteBooking = async (id: string) => {
-    const res = await fetch(`/api/bookings?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setBookings(data.bookings);
-    }
-  };
-
-  const filteredBookings = bookings.filter((b) => {
-    const matchDept = filterDeptId === "all" || b.departmentId === filterDeptId;
-    const matchStatus = filterStatus === "all" || b.status === filterStatus;
-    return matchDept && matchStatus;
-  });
+  }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <img
-              src="/logo.png"
-              alt={CLINIC_INFO.nameAr}
-              className="w-11 h-11 rounded-xl object-contain border border-slate-200 bg-white p-1"
-            />
-            <div>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-900 text-white">
-                لوحة الإدارة والسكرتارية
-              </span>
-              <h1 className="text-lg font-extrabold text-slate-900 mt-0.5">
-                {CLINIC_INFO.nameAr} — {CLINIC_INFO.cityAr}
-              </h1>
-            </div>
+    <div
+      dir="rtl"
+      className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+    >
+      <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4">
+          <div>
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+              لوحة إدارة {CLINIC_INFO.nameAr}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              إدارة الحجوزات، العيادات والخدمات، وإعدادات التواصل
+            </p>
           </div>
-
-          <Link
-            href="/"
-            className="text-xs sm:text-sm font-bold px-4 py-2 rounded-lg border border-slate-300 text-slate-800 hover:bg-slate-100 transition"
-          >
-            العودة لصفحة المريض
-          </Link>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={loadAll}
+              className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              تحديث البيانات
+            </button>
+            <Link
+              href="/"
+              className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+            >
+              العودة للموقع
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-6xl w-full mx-auto px-4 py-8 space-y-8">
-        {loading && (
-          <p className="text-xs font-semibold text-slate-500">جاري تحميل البيانات من السيرفر...</p>
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8">
+        {statusMessage && (
+          <div className="rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-semibold text-teal-800 dark:border-teal-900 dark:bg-teal-950/50 dark:text-teal-200">
+            {statusMessage}
+          </div>
         )}
 
-        {/* إعدادات أرقام التواصل */}
-        <form
-          onSubmit={handleSaveSettings}
-          className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
-        >
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900">
-              أرقام التواصل والواتساب للمجمع
-            </h2>
-            <p className="text-xs text-slate-600 mt-1">
-              يتم حفظ الأرقام في ملفات البيانات على السيرفر وتظهر في الموقع وروابط واتساب
-            </p>
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-bold">الحجوزات المسجلة ({bookings.length})</h2>
           </div>
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                رقم الهاتف الظاهر
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={settings.phoneDisplay}
-                onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, phoneDisplay: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                رقم واتساب (مع كود الدولة مثل 2010xxxxxxxx)
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={settings.whatsappNumber}
-                onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, whatsappNumber: e.target.value }))
-                }
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900"
-              />
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
-            >
-              حفظ الأرقام
-            </button>
-            {settingsSavedMsg && (
-              <span className="text-xs font-semibold text-emerald-700">{settingsSavedMsg}</span>
-            )}
-          </div>
-        </form>
 
-        {/* إضافة وإدارة الأطباء */}
-        <section className="grid lg:grid-cols-12 gap-6 items-start">
-          <form
-            onSubmit={handleAddDoctor}
-            className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
-          >
-            <h2 className="text-xl font-extrabold text-slate-900">إضافة طبيب / مسؤول قسم</h2>
+          {loading ? (
+            <p className="text-sm text-slate-500">جاري تحميل الحجوزات...</p>
+          ) : bookings.length === 0 ? (
+            <p className="text-sm text-slate-500">لا توجد حجوزات مسجلة حالياً.</p>
+          ) : (
+            <div className="space-y-3">
+              {bookings.map((b) => {
+                const slot = b.timeSlot || b.time || "";
+                const waUrl = buildWhatsappUrl(
+                  settings.whatsappNumber || CLINIC_INFO.whatsappNumber,
+                  `مرحباً ${b.patientName}، نؤكد طلب حجزكم في ${CLINIC_INFO.nameAr} بقسم (${b.departmentName}) يوم ${b.day} الساعة ${slot}.`
+                );
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                اسم الطبيب أو الفريق
-              </label>
-              <input
-                type="text"
-                required
-                value={docName}
-                onChange={(e) => setDocName(e.target.value)}
-                placeholder="مثال: د. أحمد حسن"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                التخصص / القسم
-              </label>
-              <select
-                value={docDeptId}
-                onChange={(e) => setDocDeptId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900"
-              >
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                رقم هاتف / واتساب الطبيب (اختياري)
-              </label>
-              <input
-                type="tel"
-                dir="ltr"
-                value={docPhone}
-                onChange={(e) => setDocPhone(e.target.value)}
-                placeholder="01xxxxxxxxx"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                أيام العمل
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {ALL_DAYS.map((day) => {
-                  const active = docDays.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => toggleDay(day)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                        active
-                          ? "bg-rose-700 text-white border-rose-700"
-                          : "bg-slate-50 text-slate-700 border-slate-300"
-                      }`}
-                    >
-                      {day}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                المواعيد (افصل بينها بفاصلة)
-              </label>
-              <input
-                type="text"
-                value={docSlotsText}
-                onChange={(e) => setDocSlotsText(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition cursor-pointer"
-            >
-              إضافة الطبيب للتخصص
-            </button>
-
-            {docFeedback && (
-              <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                {docFeedback}
-              </p>
-            )}
-          </form>
-
-          {/* قائمة الأطباء الحاليين */}
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-xl font-extrabold text-slate-900">
-              الأطباء والفرق المسجلة ({doctors.length})
-            </h2>
-
-            <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
-              {doctors.map((doc) => {
-                const dept = getDepartmentById(doc.departmentId);
                 return (
                   <div
-                    key={doc.id}
-                    className="border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60"
+                    key={b.id}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800 md:flex-row md:items-center"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <p className="font-bold text-slate-900 text-sm">{doc.name}</p>
-                        <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                            doc.active
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-slate-200 text-slate-600"
-                          }`}
-                        >
-                          {doc.active ? "متاح" : "متوقف"}
-                        </span>
+                    <div className="space-y-1 text-xs sm:text-sm">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {b.patientName}{" "}
+                        <span className="font-normal text-slate-500">({b.phone})</span>
                       </div>
-                      <p className="text-xs font-semibold text-rose-700">{dept.name}</p>
-                      <p className="text-xs text-slate-600">
-                        الأيام: {doc.availableDays.join("، ")} | المواعيد:{" "}
-                        {doc.timeSlots.join("، ")}
-                      </p>
-                      <p className="text-xs text-slate-500" dir="ltr">
-                        {doc.phone}
-                      </p>
+                      <div className="text-slate-600 dark:text-slate-300">
+                        القسم: <span className="font-semibold">{b.departmentName}</span>
+                        {b.doctorName ? ` — ${b.doctorName}` : ""} | اليوم: {b.day} | الموعد:{" "}
+                        {slot}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        رقم الحجز: {b.id} • الحالة:{" "}
+                        <span className="font-semibold">{b.status}</span>
+                        {b.notes ? ` • ملاحظات: ${b.notes}` : ""}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button
                         type="button"
-                        onClick={() => handleToggleDoctorActive(doc)}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 transition cursor-pointer"
+                        onClick={() => handleBookingStatus(b.id, "confirmed")}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
                       >
-                        {doc.active ? "إيقاف" : "تفعيل"}
+                        تأكيد
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteDoctor(doc.id)}
-                        className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-xs font-bold transition cursor-pointer"
+                        onClick={() => handleBookingStatus(b.id, "cancelled")}
+                        className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                      >
+                        إلغاء
+                      </button>
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-emerald-600 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400"
+                      >
+                        واتساب
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBooking(b.id)}
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
                       >
                         حذف
                       </button>
@@ -423,95 +295,185 @@ export default function AdminPage() {
                 );
               })}
             </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-4 text-lg font-bold">إدارة العيادات والأقسام التشخيصية</h2>
+
+          <div className="mb-6 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950 md:grid-cols-2">
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="اسم القسم الجديد (مثال: عيادة العظام)"
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+            <input
+              type="text"
+              value={newDoctorLead}
+              onChange={(e) => setNewDoctorLead(e.target.value)}
+              placeholder="اسم الطبيب أو الفريق المسؤول"
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+            <select
+              value={newCategory}
+              onChange={(e) =>
+                setNewCategory(e.target.value as "clinic" | "diagnostic")
+              }
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="clinic">عيادة تخصصية</option>
+              <option value="diagnostic">معمل / أشعة تشخيصية</option>
+            </select>
+            <input
+              type="text"
+              value={newSlotsText}
+              onChange={(e) => setNewSlotsText(e.target.value)}
+              placeholder="الفترات مفصولة بفاصلة"
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+            <input
+              type="text"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              placeholder="وصف مختصر للقسم"
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 md:col-span-2"
+            />
+
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              {ALL_DAYS.map((day) => {
+                const checked = newDays.includes(day);
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() =>
+                      setNewDays((prev) =>
+                        prev.includes(day)
+                          ? prev.filter((d) => d !== day)
+                          : [...prev, day]
+                      )
+                    }
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                      checked
+                        ? "bg-teal-600 text-white"
+                        : "border border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                onClick={handleAddDepartment}
+                className="rounded-xl bg-teal-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-teal-700"
+              >
+                إضافة القسم وحفظه
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {doctors.map((dept) => {
+              const isActive = dept.active !== false;
+              return (
+                <div
+                  key={dept.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {dept.name}{" "}
+                      <span className="text-xs font-normal text-slate-500">
+                        ({dept.doctorOrLead})
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      الأيام: {dept.availableDays.join("، ")} | الفترات:{" "}
+                      {dept.timeSlots.join(" - ")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDepartmentActive(dept.id)}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold ${
+                      isActive
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    {isActive ? "مفعل" : "متوقف"}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </section>
 
-        {/* إدارة الحجوزات */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl font-extrabold text-slate-900">
-              سجل الحجوزات ({filteredBookings.length})
-            </h2>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={filterDeptId}
-                onChange={(e) => setFilterDeptId(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-4 text-lg font-bold">إعدادات العيادة والتواصل</h2>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold">رقم الهاتف الظاهر</label>
+              <input
+                type="text"
+                value={settings.phoneDisplay}
+                onChange={(e) =>
+                  setSettings((prev) => ({ ...prev, phoneDisplay: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">
+                رقم واتساب (بالكود الدولي بدون +)
+              </label>
+              <input
+                type="text"
+                value={settings.whatsappNumber}
+                onChange={(e) =>
+                  setSettings((prev) => ({ ...prev, whatsappNumber: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-semibold">الشعار النصي</label>
+              <input
+                type="text"
+                value={settings.tagline}
+                onChange={(e) =>
+                  setSettings((prev) => ({ ...prev, tagline: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-semibold">رابط خرائط جوجل</label>
+              <input
+                type="text"
+                value={settings.googleMapsUrl}
+                onChange={(e) =>
+                  setSettings((prev) => ({ ...prev, googleMapsUrl: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                onClick={handleSaveSettings}
+                className="rounded-xl bg-teal-600 px-6 py-2.5 text-xs font-semibold text-white hover:bg-teal-700"
               >
-                <option value="all">كل الأقسام</option>
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value as "all" | BookingStatus)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
-              >
-                <option value="all">كل الحالات</option>
-                <option value="قيد الانتظار">قيد الانتظار</option>
-                <option value="مؤكد">مؤكد</option>
-                <option value="ملغي">ملغي</option>
-              </select>
+                حفظ الإعدادات
+              </button>
             </div>
           </div>
-
-          {filteredBookings.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">لا توجد حجوزات مطابقة حالياً.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {filteredBookings.map((b) => (
-                <div
-                  key={b.id}
-                  className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 rounded-xl px-4 py-3 bg-slate-50/70 text-xs"
-                >
-                  <div className="space-y-0.5">
-                    <p className="font-bold text-slate-900 text-sm">{b.patientName}</p>
-                    <p className="text-slate-700">
-                      {b.departmentName}
-                      {b.doctorName ? ` — ${b.doctorName}` : ""} | {b.day} ({b.time})
-                    </p>
-                    <p className="text-slate-500" dir="ltr">
-                      {b.phone}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={buildWhatsappUrl(settings.whatsappNumber, b)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold transition"
-                    >
-                      واتساب
-                    </a>
-                    <select
-                      value={b.status}
-                      onChange={(e) =>
-                        handleBookingStatusChange(b.id, e.target.value as BookingStatus)
-                      }
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold text-slate-800"
-                    >
-                      <option value="قيد الانتظار">قيد الانتظار</option>
-                      <option value="مؤكد">مؤكد</option>
-                      <option value="ملغي">ملغي</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteBooking(b.id)}
-                      className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold transition cursor-pointer"
-                    >
-                      حذف
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       </main>
     </div>

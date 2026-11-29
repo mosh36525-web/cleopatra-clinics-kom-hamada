@@ -1,33 +1,51 @@
 ﻿import { NextResponse } from "next/server";
-import { readJsonFile, writeJsonFile } from "@/data/dbStorage";
+import { getSettingsFromDb, saveSettingsToDb } from "@/data/dbStorage";
 import { INITIAL_SETTINGS, type ClinicSettings } from "@/data/clinicStore";
 
-const FILE_NAME = "settings.json";
-
 export async function GET() {
-  const settings = readJsonFile<ClinicSettings>(FILE_NAME, INITIAL_SETTINGS);
-  return NextResponse.json({ settings });
+  try {
+    const settings = await getSettingsFromDb();
+    return NextResponse.json({ settings });
+  } catch (error) {
+    console.error("GET /api/settings error:", error);
+    return NextResponse.json(
+      { error: "تعذر تحميل إعدادات العيادة" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const current = readJsonFile<ClinicSettings>(FILE_NAME, INITIAL_SETTINGS);
+    const current = await getSettingsFromDb();
+
     const updated: ClinicSettings = {
-      phoneDisplay:
-        typeof body?.phoneDisplay === "string" ? body.phoneDisplay.trim() : current.phoneDisplay,
-      whatsappNumber:
-        typeof body?.whatsappNumber === "string"
-          ? body.whatsappNumber.trim()
-          : current.whatsappNumber,
-      googleMapsUrl:
-        typeof body?.googleMapsUrl === "string" && body.googleMapsUrl.trim()
-          ? body.googleMapsUrl.trim()
-          : current.googleMapsUrl,
+      phoneDisplay: String(
+        body.phoneDisplay ?? current.phoneDisplay ?? INITIAL_SETTINGS.phoneDisplay
+      ).trim(),
+      whatsappNumber: String(
+        body.whatsappNumber ??
+          current.whatsappNumber ??
+          INITIAL_SETTINGS.whatsappNumber
+      ).trim(),
+      tagline: String(
+        body.tagline ?? current.tagline ?? INITIAL_SETTINGS.tagline
+      ).trim(),
+      googleMapsUrl: String(
+        body.googleMapsUrl ??
+          current.googleMapsUrl ??
+          INITIAL_SETTINGS.googleMapsUrl
+      ).trim(),
     };
-    writeJsonFile(FILE_NAME, updated);
-    return NextResponse.json({ settings: updated });
-  } catch {
-    return NextResponse.json({ error: "تعذر حفظ الإعدادات" }, { status: 500 });
+
+    const saved = await saveSettingsToDb(updated);
+    return NextResponse.json({ settings: saved });
+  } catch (error) {
+    console.error("PUT /api/settings error:", error);
+    return NextResponse.json(
+      { error: "تعذر حفظ إعدادات العيادة" },
+      { status: 500 }
+    );
   }
 }
