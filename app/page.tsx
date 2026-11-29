@@ -669,15 +669,18 @@ export default function HomePage() {
                     {feedback.booking.timeSlot})
                   </span>
                   <a
-                    href={buildWhatsappUrl(whatsappNumber, {
-                      patientName: feedback.booking.patientName,
-                      phone: feedback.booking.phone,
-                      departmentName: feedback.booking.departmentName,
-                      doctorName: feedback.booking.doctorName,
-                      day: feedback.booking.day,
-                      timeSlot: feedback.booking.timeSlot,
-                      notes: feedback.booking.notes,
-                    })}
+                    href={buildWhatsappUrl(
+                      whatsappNumber,
+                      `مرحباً ${CLINIC_INFO.nameAr} (${CLINIC_INFO.cityAr})، أرغب في تأكيد حجز موعد:\n` +
+                        `رقم الحجز: ${feedback.booking.id}\n` +
+                        `الاسم: ${feedback.booking.patientName}\n` +
+                        `رقم الهاتف: ${feedback.booking.phone}\n` +
+                        `القسم: ${feedback.booking.departmentName}` +
+                        (feedback.booking.doctorName ? `\nالطبيب / الفريق: ${feedback.booking.doctorName}` : "") +
+                        `\nاليوم: ${feedback.booking.day}\n` +
+                        `الفترة: ${feedback.booking.timeSlot}` +
+                        (feedback.booking.notes ? `\nملاحظات: ${feedback.booking.notes}` : "")
+                    )}
                     target="_blank"
                     rel="noreferrer"
                     className="rounded-lg bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-700"
@@ -774,3 +777,4 @@ export default function HomePage() {
     </div>
   );
 }
+
