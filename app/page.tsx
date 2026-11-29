@@ -14,6 +14,24 @@ import {
 
 const THEME_STORAGE_KEY = "cleopatra_kom_hamada_theme_v1";
 
+const CLINIC_GALLERY = [
+  {
+    src: "/clinic/interior-1.jpg",
+    title: "الاستقبال ومنطقة الانتظار",
+    caption: "تنظيم مريح لاستقبال المراجعين في كوم حمادة",
+  },
+  {
+    src: "/clinic/interior-2.jpg",
+    title: "غرف الكشف والتخصصات",
+    caption: "تجهيز طبي مناسب للعيادات التخصصية",
+  },
+  {
+    src: "/clinic/interior-3.jpg",
+    title: "التجهيزات والخدمات الطبية",
+    caption: "بيئة نظيفة ومجهزة لدعم الرعاية والمتابعة",
+  },
+];
+
 export default function HomePage() {
   const [darkMode, setDarkMode] = useState(false);
   const [doctors, setDoctors] = useState<DoctorProfile[]>(INITIAL_DOCTORS);
@@ -233,6 +251,9 @@ export default function HomePage() {
             <a href="#diagnostics" className="hover:text-teal-600 dark:hover:text-teal-400">
               المعمل والأشعة 4D
             </a>
+            <a href="#gallery" className="hover:text-teal-600 dark:hover:text-teal-400">
+              من داخل العيادة
+            </a>
             <a href="#booking-section" className="hover:text-teal-600 dark:hover:text-teal-400">
               احجز موعدك
             </a>
@@ -432,6 +453,39 @@ export default function HomePage() {
                   </button>
                 </div>
               </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="gallery" className="space-y-5">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+              من داخل العيادة
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+              نظرة على تجهيزات العيادات ومساحات الاستقبال والكشف في مجمع عيادات كليوباترا.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {CLINIC_GALLERY.map((item) => (
+              <figure
+                key={item.src}
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
+              >
+                <img
+                  src={item.src}
+                  alt={item.title}
+                  className="h-56 w-full object-cover"
+                />
+                <figcaption className="p-4">
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    {item.title}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                    {item.caption}
+                  </p>
+                </figcaption>
+              </figure>
             ))}
           </div>
         </section>
